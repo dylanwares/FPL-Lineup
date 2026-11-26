@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Unbounded } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
+import { GoogleTagManager } from "@next/third-parties/google";
 import { Header } from "@/components/Header";
 import { themeScript } from "@/components/ThemeToggle";
 import { AccountLayer } from "@/account/AccountLayer";
@@ -57,6 +58,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
+      <GoogleTagManager gtmId="GTM-5C7XTMMP" />
       <body className="flex min-h-full flex-col pb-[calc(env(safe-area-inset-bottom)+5rem)]">
         <WebVitals />
         <PwaSetup />
