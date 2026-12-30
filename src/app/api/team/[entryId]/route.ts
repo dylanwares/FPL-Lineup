@@ -25,9 +25,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ entryId: strin
       { entry, history, transfers, picks: picks!, prePicks, bootstrap },
       getRules(),
     );
-    return Response.json(team, {
-      headers: { "cache-control": "private, max-age=60" },
-    });
+    // Never kept by the browser: a refresh after a deadline must see the new gameweek.
+    return Response.json(team, { headers: { "cache-control": "no-store" } });
   } catch (err) {
     return fplErrorResponse(err);
   }

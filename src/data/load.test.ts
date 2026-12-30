@@ -3,15 +3,15 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDbConnection } from "./db";
 import { BOOTSTRAP_FORMAT, type BootstrapFile } from "./format";
-import { loadGameData, type LoadResult } from "./load";
-import type { Manifest } from "./manifest";
+import { checkForUpdate, loadGameData, type LoadResult } from "./load";
+import { BOOTSTRAP_HASH_HEADER, type Manifest } from "./manifest";
 
-function file(players: number): BootstrapFile {
+function file(players: number, generatedAt = 0): BootstrapFile {
   const ids = Array.from({ length: players }, (_, i) => i + 1);
   return {
     format: BOOTSTRAP_FORMAT,
     season: "2026-27",
-    generatedAt: 0,
+    generatedAt,
     currentGw: 1,
     nextGw: 2,
     events: { deadline: [1, 2], finished: [1, 0] },
@@ -55,7 +55,7 @@ function server(initial: { hash: string; file: BootstrapFile }) {
         season: "2026-27",
         currentGw: 1,
         nextGw: 2,
-        generatedAt: 0,
+        generatedAt: current.file.generatedAt,
       };
       return Response.json(manifest);
     }
@@ -126,5 +126,57 @@ describe("loadGameData", () => {
     const srv = server({ hash: "aaa", file: file(3) });
     srv.goOffline();
     await expect(loadGameData({ fetchImpl: srv.fetchImpl })).rejects.toThrow("offline");
+  });
+});
+
+describe("checkForUpdate", () => {
+  it("ignores a server that is behind, so data never goes back", async () => {
+    const srv = server({ hash: "gw18", file: file(5, 1800) });
+    const loaded = await loadGameData({ fetchImpl: srv.fetchImpl });
+    srv.publish({ hash: "gw12", file: file(3, 1200) });
+
+    expect(await checkForUpdate(loaded, srv.fetchImpl)).toBeNull();
+    expect(await loadGameData({ fetchImpl: srv.fetchImpl })).toMatchObject({ source: "cache", hash: "gw18" });
+  });
+
+  it("returns null when nothing changed, and newer data when it has", async () => {
+    const srv = server({ hash: "aaa", file: file(3, 100) });
+    const loaded = await loadGameData({ fetchImpl: srv.fetchImpl });
+    expect(await checkForUpdate(loaded, srv.fetchImpl)).toBeNull();
+    srv.publish({ hash: "bbb", file: file(5, 200) });
+    expect(await checkForUpdate(loaded, srv.fetchImpl)).toMatchObject({ hash: "bbb" });
+  });
+
+  /** The manifest says `hash`, but the server holding the file sends other data. */
+  const mismatched = (hash: string, generatedAt: number, sent: string, body: BootstrapFile) =>
+    (async (input: string | URL | Request) =>
+      String(input) === "/api/version"
+        ? Response.json({ hash, url: `/api/bootstrap/${hash}`, generatedAt })
+        : Response.json(body, { headers: { [BOOTSTRAP_HASH_HEADER]: sent } })) as typeof fetch;
+
+  it("files data under the hash it really is, so the right data is still fetched later", async () => {
+    const first = await loadGameData({ fetchImpl: mismatched("gw18", 1800, "gw16", file(3, 1600)) });
+    expect(first.hash).toBe("gw16");
+
+    const srv = server({ hash: "gw18", file: file(5, 1800) });
+    expect(await checkForUpdate(first, srv.fetchImpl)).toMatchObject({ hash: "gw18" });
+  });
+
+  it("doesn't take or save older data sent in place of the newer version asked for", async () => {
+    const srv = server({ hash: "gw17", file: file(5, 1700) });
+    const loaded = await loadGameData({ fetchImpl: srv.fetchImpl });
+    const behind = mismatched("gw18", 1800, "gw16", file(3, 1600));
+    expect(await checkForUpdate(loaded, behind)).toBeNull();
+    srv.goOffline();
+    expect(await loadGameData({ fetchImpl: srv.fetchImpl })).toMatchObject({ hash: "gw17" });
+  });
+
+  it("dates a cached file by the manifest, so data that comes back is still accepted", async () => {
+    // b's data was first built (and cached for good) at 100, and is current again at 300.
+    const srv = server({ hash: "a", file: file(3, 200) });
+    const loaded = await loadGameData({ fetchImpl: srv.fetchImpl });
+    const back = await checkForUpdate(loaded, mismatched("b", 300, "b", file(5, 100)));
+    expect(back?.hash).toBe("b");
+    expect(back?.data.generatedAt).toBe(300_000);
   });
 });

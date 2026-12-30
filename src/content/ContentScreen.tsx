@@ -11,8 +11,8 @@ import type { ContentEntry } from "./model";
 import { readOpened, withOpened, writeOpened } from "./read";
 
 const FILTER_KEY = "fpl-lineup:content-filter";
-/** Coming back to the tab after this long fetches the latest items again. */
-const STALE_MS = 5 * 60_000;
+/** Coming back to the tab, or to the app, after this long fetches the latest items again. */
+const STALE_MS = 30_000;
 
 interface Feed {
   items: ContentEntry[];
@@ -57,9 +57,22 @@ export function ContentScreen({ active }: { active: boolean }) {
       .finally(() => (loading.current = false));
   }, []);
 
-  // Only fetched once the tab is opened; refreshed when it comes back after a while.
+  // Only fetched once the tab is opened; refreshed on coming back to it or to the app.
   useEffect(() => {
-    if (active && (!feed || Date.now() - feed.loadedAt > STALE_MS)) load();
+    if (!active) return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!feed || Date.now() - feed.loadedAt > STALE_MS) load();
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+    };
   }, [active, feed, load]);
 
   // Filtering is local, so rows that stay slide into their new places.

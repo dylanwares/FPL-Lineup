@@ -1,11 +1,13 @@
+import { connection } from "next/server";
 import { getBootstrap } from "@/server/bootstrap";
 
-// The current bootstrap hash and gameweek. The data behind it refreshes on the
-// server (see getBootstrap); a short CDN cache lets a refresh reach clients
-// within a minute.
+/**
+ * GET /api/version: the current bootstrap hash and gameweek. Answered live on
+ * every request, never prerendered or kept by the CDN, so whoever asks gets
+ * the current gameweek rather than whatever the last visitor left behind.
+ */
 export async function GET() {
+  await connection();
   const { manifest } = await getBootstrap();
-  return Response.json(manifest, {
-    headers: { "cache-control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300" },
-  });
+  return Response.json(manifest, { headers: { "cache-control": "no-store" } });
 }

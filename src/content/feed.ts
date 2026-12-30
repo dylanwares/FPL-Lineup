@@ -9,7 +9,7 @@ export const FILTERS: [ContentFilter, string][] = [
 ];
 
 export async function fetchContent(): Promise<ContentEntry[]> {
-  const res = await fetch("/api/content");
+  const res = await fetch("/api/content", { cache: "no-store" });
   if (!res.ok) throw new Error(`Content feed failed with ${res.status}`);
   return ((await res.json()) as ContentFeed).items;
 }

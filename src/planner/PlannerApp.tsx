@@ -6,7 +6,7 @@ import { PillButton } from "@/components/ui/PillButton";
 import { lazyComponent } from "@/lib/lazy";
 import { PlannerScreen } from "./PlannerScreen";
 import { PlannerSkeleton } from "./PlannerSkeleton";
-import { boot, usePlanner } from "./store";
+import { boot, usePlanner, watchGameData } from "./store";
 
 // Only first-time visitors see the connect screen, so returning users never load it.
 const connectScreen = lazyComponent(
@@ -21,6 +21,7 @@ export function PlannerApp() {
 
   useEffect(() => {
     void boot();
+    return watchGameData();
   }, []);
 
   if (dataError) {

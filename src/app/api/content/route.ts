@@ -1,23 +1,24 @@
-import { cacheLife } from "next/cache";
+import { connection } from "next/server";
 import { loadContent } from "@/content/load";
 import type { ContentFeed } from "@/content/model";
+import { freshCache } from "@/server/fresh-cache";
+
+/** Pictures already looked up on article pages, so a refresh doesn't fetch every page again. */
+const pageImages = new Map<string, string | null>();
+
+const content = freshCache(
+  async (): Promise<ContentFeed> => ({ items: await loadContent({ pageImages }) }),
+  // Every source failing is likely a blip: keep the last good feed over an empty one.
+  { maxAgeMs: 30_000, usable: (feed) => feed.items.length > 0 },
+);
 
 /**
  * GET /api/content: the latest FPL articles and videos from every source,
- * newest first. Read live from the feeds, then cached: after 5 minutes the
- * next request still gets the cached copy while a fresh one is fetched in
- * the background, so visitors never wait on the feeds unless the cache has
- * sat unused for a day.
+ * newest first. Read live from the feeds on request (about a second), so this
+ * visitor gets the new items, not the next one. Requests within 30 seconds
+ * share a copy to go easy on the sources.
  */
 export async function GET() {
-  return Response.json(await latestContent());
-}
-
-async function latestContent(): Promise<ContentFeed> {
-  "use cache";
-  const items = await loadContent();
-  // Every source failing is likely a blip: try again soon rather than keep an empty feed.
-  if (items.length) cacheLife({ stale: 60, revalidate: 300, expire: 86_400 });
-  else cacheLife({ stale: 30, revalidate: 30, expire: 300 });
-  return { items };
+  await connection();
+  return Response.json(await content.get(), { headers: { "cache-control": "no-store" } });
 }

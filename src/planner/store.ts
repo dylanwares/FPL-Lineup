@@ -2,7 +2,8 @@ import { create } from "zustand";
 import type { ChipName } from "@/config/rules";
 import { readPlans, readTeam, writePlan, writeTeam } from "@/data/db";
 import { scheduleSync } from "@/sync/trigger";
-import { loadGameData } from "@/data/load";
+import { withCurrentGameweek } from "@/data/gameweek";
+import { checkForUpdate, loadGameData, type LoadResult } from "@/data/load";
 import type { GameData } from "@/data/model";
 import { cancelChip, playChip } from "@/engine/chips";
 import { addMove, removeMove, resetGw, stateAt, updateMove } from "@/engine/plan";
@@ -191,7 +192,7 @@ export async function reloadPlans() {
 /* ---------------- Network ---------------- */
 
 async function fetchTeam(entryId: number): Promise<TeamImport> {
-  const res = await fetch(`/api/team/${entryId}`).catch(() => {
+  const res = await fetch(`/api/team/${entryId}`, { cache: "no-store" }).catch(() => {
     throw new Error(
       navigator.onLine
         ? "Couldn't reach FPL Lineup. Try again."
@@ -209,14 +210,124 @@ function isStale(team: TeamImport, data: GameData): boolean {
   return !event || event.deadline <= Date.now();
 }
 
+/* ---------------- Game data ---------------- */
+
+/** What the data on screen was built from, to ask the server for anything newer. */
+let loaded: LoadResult | null = null;
+
+/** Puts loaded game data on screen, unless what's there is newer. */
+function applyLoaded(next: LoadResult) {
+  if (loaded && loaded.data.generatedAt > next.data.generatedAt) return;
+  loaded = next;
+  const { data: before, team, gw, past } = get();
+  // Points still coming in when a past gameweek was fetched are out of date now. The one on
+  // screen stays up while it reloads; the others load again when opened.
+  const settled = (g: number) => before?.events[g - 1]?.finished ?? false;
+  set({
+    data: withCurrentGameweek(next.data),
+    dataError: null,
+    past: Object.fromEntries(
+      Object.entries(past).filter(([g, picks]) => picks === "loading" || +g === gw || settled(+g)),
+    ),
+  });
+  if (before && team && gw < team.planFromGw && !settled(gw)) void loadPast(gw, true);
+}
+
+/** Checks the server for newer data, and moves the app past any deadline that has gone. */
+async function checkGameData() {
+  const { data } = get();
+  if (!loaded || !data) {
+    if (get().dataError) await boot();
+    return;
+  }
+  // First what this device already knows: right even offline.
+  const moved = withCurrentGameweek(data);
+  if (moved !== data) set({ data: moved });
+
+  const fresh = await checkForUpdate(loaded).catch(() => null);
+  if (fresh) applyLoaded(fresh);
+  if (navigator.onLine && needsTeamRefresh()) await refreshTeam();
+}
+
+/** The team is still planning a gameweek whose deadline has gone, and there's another to plan. */
+function needsTeamRefresh(): boolean {
+  const { phase, team, data, refreshing } = get();
+  return phase === "ready" && !refreshing && !!team && !!data && data.nextGw !== null && isStale(team, data);
+}
+
+const CHECK_MS = 5 * 60_000;
+/** After a deadline, until FPL has moved on to the next gameweek. */
+const ROLLOVER_MS = 60_000;
+/** Returning to the app within this long of a check doesn't check again. */
+const RETURN_MS = 15_000;
+
+function nextCheckIn(): number {
+  const { data } = get();
+  if (needsTeamRefresh()) return ROLLOVER_MS;
+  const deadline = data?.nextGw ? data.events[data.nextGw - 1].deadline : Infinity;
+  return Math.min(CHECK_MS, Math.max(1_000, deadline - Date.now() + 1_000));
+}
+
+/**
+ * Keeps game data current while the app is open: on returning to it, on coming
+ * back online, as each deadline passes, and every few minutes on screen.
+ * Returns a function that stops it.
+ */
+export function watchGameData(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = Date.now(); // boot has just checked
+  let running = false;
+  let stopped = false;
+  const visible = () => document.visibilityState === "visible";
+
+  const schedule = () => {
+    clearTimeout(timer);
+    if (!stopped && visible()) timer = setTimeout(() => void run(), nextCheckIn());
+  };
+  const run = async () => {
+    if (running || stopped) return;
+    running = true;
+    last = Date.now();
+    try {
+      await checkGameData();
+    } finally {
+      running = false;
+      schedule();
+    }
+  };
+  const onReturn = () => {
+    if (visible() && Date.now() - last > RETURN_MS) void run();
+    else schedule();
+  };
+  const onOnline = () => void run();
+
+  document.addEventListener("visibilitychange", onReturn);
+  window.addEventListener("focus", onReturn);
+  window.addEventListener("pageshow", onReturn);
+  window.addEventListener("online", onOnline);
+  // Once there's data, time the next check by its deadline.
+  const unsubscribe = usePlanner.subscribe((s, prev) => {
+    if (s.data !== prev.data && !running) schedule();
+  });
+  schedule();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    unsubscribe();
+    document.removeEventListener("visibilitychange", onReturn);
+    window.removeEventListener("focus", onReturn);
+    window.removeEventListener("pageshow", onReturn);
+    window.removeEventListener("online", onOnline);
+  };
+}
+
 /* ---------------- Actions ---------------- */
 
 /** Loads game data, then the remembered team and plan from the device. No network if both are cached. */
 export async function boot() {
   loadViewPrefs();
   try {
-    const { data } = await loadGameData({ onUpdate: (fresh) => set({ data: fresh.data }) });
-    set({ data, dataError: null });
+    applyLoaded(await loadGameData({ onUpdate: applyLoaded }));
   } catch (err) {
     set({ dataError: err instanceof Error ? err.message : String(err) });
     return;
@@ -274,9 +385,21 @@ export async function refreshTeam() {
     const plans = get().plans.map((p) => rebasePlan(p, fresh));
     await writeTeam(fresh).catch(() => {});
     plans.forEach((p) => persistPlan(p, false));
-    const gw = Math.max(get().gw, fresh.planFromGw);
+    // Planning moves on to the new gameweek; someone looking back at a past one stays there.
+    const { gw: shown, past } = get();
+    const lookingBack = shown < team.planFromGw;
+    const gw = lookingBack ? shown : Math.max(shown, fresh.planFromGw);
     const current = plans.find((p) => p.id === get().plan?.id) ?? plans[0];
-    set({ team: fresh, plan: current, plans, gw, past: {}, refreshing: false });
+    set({
+      team: fresh,
+      plan: current,
+      plans,
+      gw,
+      past: lookingBack && past[gw] ? { [gw]: past[gw] } : {},
+      refreshing: false,
+      ...(gw === shown ? {} : { selected: null }),
+    });
+    if (lookingBack) void loadPast(gw, true);
   } catch (err) {
     set({ refreshing: false, refreshError: err instanceof Error ? err.message : String(err) });
   }
@@ -330,14 +453,24 @@ export function canStepGw(delta: number): boolean {
   return next >= team.startedGw && next <= data.events.length;
 }
 
-/** Fetches the picks for a past gameweek once (read-only view). */
-export async function loadPast(gw: number) {
+/**
+ * Fetches the picks for a past gameweek (read-only view), once unless
+ * `reload`, which keeps the ones on screen until the new ones arrive.
+ */
+export async function loadPast(gw: number, reload = false) {
   const { team, past } = get();
-  if (!team || past[gw] === "loading" || (past[gw] && past[gw] !== "error")) return;
-  set({ past: { ...get().past, [gw]: "loading" } });
+  const before = past[gw];
+  if (!team || before === "loading") return;
+  const held = before && before !== "error" ? before : null;
+  if (held && !reload) return;
+  const put = (picks: PastState) => {
+    // The team may have been switched meanwhile.
+    if (get().team?.entryId === team.entryId) set({ past: { ...get().past, [gw]: picks } });
+  };
+  if (!held) put("loading");
   try {
     const url = `/api/team/${team.entryId}/picks/${gw}`;
-    let res = await fetch(url);
+    let res = await fetch(url, { cache: reload ? "reload" : "default" });
     if (!res.ok) throw new Error(String(res.status));
     let picks = (await res.json()) as PastPicks;
     // The browser may hold a response from before points were added (cached for a day): reload it.
@@ -346,9 +479,9 @@ export async function loadPast(gw: number) {
       if (!res.ok) throw new Error(String(res.status));
       picks = (await res.json()) as PastPicks;
     }
-    set({ past: { ...get().past, [gw]: picks } });
+    put(picks);
   } catch {
-    set({ past: { ...get().past, [gw]: "error" } });
+    if (!held) put("error");
   }
 }
 

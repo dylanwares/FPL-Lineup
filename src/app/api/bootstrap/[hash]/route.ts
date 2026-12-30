@@ -1,19 +1,23 @@
-import { getBootstrap } from "@/server/bootstrap";
+import { connection } from "next/server";
+import { BOOTSTRAP_HASH_HEADER } from "@/data/manifest";
+import { getBootstrap, heldBootstrap } from "@/server/bootstrap";
 
 /**
  * GET /api/bootstrap/{hash}: the game data file /api/version points at.
  * The current hash is immutable, so browsers and the CDN keep it for good.
- * An older hash (a client holding a manifest from just before a refresh)
- * gets the current data uncached; its next version check then sees the new
- * hash and downloads it under that URL.
+ * Any other hash (the data changed in between, or another server built the
+ * manifest) gets the current data uncached. The header says which data was
+ * really sent, so clients never file it under the wrong hash.
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ hash: string }> }) {
-  const [{ hash }, { json, manifest }] = await Promise.all([ctx.params, getBootstrap()]);
-  const current = hash === manifest.hash;
+  await connection();
+  const { hash } = await ctx.params;
+  const { json, manifest } = heldBootstrap(hash) ?? (await getBootstrap());
   return new Response(json, {
     headers: {
       "content-type": "application/json",
-      "cache-control": current ? "public, max-age=31536000, immutable" : "no-store",
+      "cache-control": hash === manifest.hash ? "public, max-age=31536000, immutable" : "no-store",
+      [BOOTSTRAP_HASH_HEADER]: manifest.hash,
     },
   });
 }

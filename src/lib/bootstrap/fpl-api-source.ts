@@ -1,5 +1,5 @@
 import type { ChipName } from "@/config/rules";
-import { fetchJson } from "@/lib/fetch-json";
+import { fetchJson, type FetchJsonOptions } from "@/lib/fetch-json";
 import type { DataSource, SourceData } from "./sources";
 
 const BASE = "https://fantasy.premierleague.com/api";
@@ -166,13 +166,13 @@ export function normaliseFpl(bs: FplBootstrap, fixtures: FplFixture[]): SourceDa
   };
 }
 
-export const fplApiSource: DataSource = {
+export const fplSource = (opts?: FetchJsonOptions): DataSource => ({
   name: "FPL API",
   async load() {
     const [bs, fixtures] = await Promise.all([
-      fetchJson<FplBootstrap>(`${BASE}/bootstrap-static/`),
-      fetchJson<FplFixture[]>(`${BASE}/fixtures/`),
+      fetchJson<FplBootstrap>(`${BASE}/bootstrap-static/`, opts),
+      fetchJson<FplFixture[]>(`${BASE}/fixtures/`, opts),
     ]);
     return normaliseFpl(bs, fixtures);
   },
-};
+});

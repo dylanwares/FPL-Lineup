@@ -1,4 +1,4 @@
-import { fetchJson } from "@/lib/fetch-json";
+import { fetchJson, type FetchJsonOptions } from "@/lib/fetch-json";
 import type { ProjectionSource, Projections } from "./sources";
 
 export const XP_URL = "https://api.fplcopilot.com/api/expected-points";
@@ -23,11 +23,11 @@ export function normaliseXp(rows: XpPlayer[], gws: number): Projections {
   return out;
 }
 
-export function xpSource(gws: number): ProjectionSource {
+export function xpSource(gws: number, opts: FetchJsonOptions = { timeoutMs: 30_000 }): ProjectionSource {
   return {
     name: "FPL Copilot xP",
     async load() {
-      return normaliseXp(await fetchJson<XpPlayer[]>(XP_URL, { timeoutMs: 30_000 }), gws);
+      return normaliseXp(await fetchJson<XpPlayer[]>(XP_URL, opts), gws);
     },
   };
 }

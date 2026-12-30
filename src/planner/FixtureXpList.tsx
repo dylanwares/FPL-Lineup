@@ -57,36 +57,39 @@ export function FixtureXpList({
   );
 }
 
-/** Responses are cached for the session: points only change once a gameweek. */
-const historyCache = new Map<number, Promise<PlayerFixturePoints[]>>();
+/** Responses are kept per game-data load: newer data can mean newer points, so they're fetched again. */
+const histories = new WeakMap<GameData, Map<number, Promise<PlayerFixturePoints[]>>>();
 
-function fetchHistory(id: number): Promise<PlayerFixturePoints[]> {
-  let p = historyCache.get(id);
+function fetchHistory(data: GameData, id: number): Promise<PlayerFixturePoints[]> {
+  let cache = histories.get(data);
+  if (!cache) histories.set(data, (cache = new Map()));
+  let p = cache.get(id);
   if (!p) {
     p = fetch(`/api/player/${id}/history`).then((res) => {
       if (!res.ok) throw new Error(String(res.status));
       return res.json() as Promise<PlayerFixturePoints[]>;
     });
     // A failure isn't kept, so reopening the sheet tries again.
-    p.catch(() => historyCache.delete(id));
-    historyCache.set(id, p);
+    p.catch(() => cache.delete(id));
+    cache.set(id, p);
   }
   return p;
 }
 
 /** The player's points per fixture: undefined while loading, null if it failed. */
-function usePlayerHistory(id: number): PlayerFixturePoints[] | null | undefined {
+function usePlayerHistory(data: GameData, id: number): PlayerFixturePoints[] | null | undefined {
   const [state, setState] = useState<{ id: number; history: PlayerFixturePoints[] | null }>();
   useEffect(() => {
     let live = true;
-    fetchHistory(id).then(
+    fetchHistory(data, id).then(
       (history) => live && setState({ id, history }),
-      () => live && setState({ id, history: null }),
+      // A failed refresh keeps the points already showing.
+      () => live && setState((s) => (s?.id === id && s.history ? s : { id, history: null })),
     );
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [data, id]);
   return state?.id === id ? state.history : undefined;
 }
 
@@ -123,7 +126,7 @@ export function PastPointsList({
   gw: number;
   count?: number;
 }) {
-  const history = usePlayerHistory(player.id);
+  const history = usePlayerHistory(data, player.id);
   const last = Math.min(gw - 1, data.currentGw ?? 0);
   const gws = Array.from({ length: count }, (_, i) => last - count + 1 + i).filter((g) => g >= 1);
 
@@ -173,7 +176,5 @@ export function FixtureColumns({ data, player, gw }: { data: GameData; player: P
 }
 
 function ColumnHeading({ children }: { children: React.ReactNode }) {
-  return (
-    <h3 className="mb-2 text-[10px] font-semibold tracking-[0.2em] text-muted uppercase">{children}</h3>
-  );
+  return <h3 className="mb-2 text-[10px] font-semibold tracking-[0.2em] text-muted uppercase">{children}</h3>;
 }

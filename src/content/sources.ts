@@ -2,7 +2,7 @@ import type { ContentKind } from "./model";
 
 /*
  * Where the Content tab's articles and videos come from: each source's
- * RSS/Atom feed, read live by GET /api/content (cached for a few minutes).
+ * RSS/Atom feed, read live by GET /api/content (shared for 30 seconds).
  * YouTube channels publish one at /feeds/videos.xml (no API key needed).
  * To add a source, add a line here.
  */

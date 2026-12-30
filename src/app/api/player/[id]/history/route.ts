@@ -11,7 +11,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
   try {
     const history = await getPlayerHistory(id);
-    return Response.json(history, { headers: { "cache-control": "private, max-age=300" } });
+    return Response.json(history, { headers: { "cache-control": "private, max-age=30" } });
   } catch (err) {
     return fplErrorResponse(err);
   }

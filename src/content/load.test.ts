@@ -61,3 +61,15 @@ it("merges every working source newest first, skipping failures, old and repeate
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("Down failed"));
   warn.mockRestore();
 });
+
+it("doesn't fetch an article's page again once its picture is known", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const pageImages = new Map<string, string | null>();
+  const opts = { sources: SOURCES, fetchImpl, now: NOW, pageImages };
+  await loadContent(opts);
+  vi.mocked(fetchImpl).mockClear();
+  const items = await loadContent(opts);
+  expect(items[0].imageUrl).toBe("https://site.test/newest.jpg");
+  expect(vi.mocked(fetchImpl).mock.calls.map(([u]) => String(u))).not.toContain("https://site.test/newest");
+  warn.mockRestore();
+});

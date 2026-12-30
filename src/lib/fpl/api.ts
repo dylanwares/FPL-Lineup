@@ -13,11 +13,16 @@ import type {
 } from "./types";
 
 /**
- * Cached server-side access to the FPL API. Entry data is cached for five
- * minutes (the spec's import cache); finished gameweeks' picks never change.
+ * Cached server-side access to the FPL API. Live data is shared for 30 seconds
+ * (see LIVE); finished gameweeks' picks never change.
  * Failed requests throw and are not cached.
  */
 const BASE = "https://fantasy.premierleague.com/api";
+
+// After `revalidate`, a request still gets the old copy and refreshes it for the
+// next one; only after `expire` does it wait for new data. One second apart, so
+// whoever asks gets a current answer (a passed deadline, a fresh transfer).
+const LIVE = { stale: 30, revalidate: 30, expire: 31 };
 
 // FPL is often slow or unavailable around deadlines: retry with backoff, but
 // keep the total wait short enough for an interactive request.
@@ -25,7 +30,7 @@ const OPTS = { retries: 2, baseDelayMs: 400, timeoutMs: 10_000 };
 
 export async function getBootstrapSlim(): Promise<FplBootstrapSlim> {
   "use cache";
-  cacheLife({ stale: 300, revalidate: 300, expire: 3600 });
+  cacheLife(LIVE);
   const raw = await fetchJson<FplBootstrapSlim>(`${BASE}/bootstrap-static/`, OPTS);
   // Keep only what the import needs; the full response is ~1.8 MB.
   return {
@@ -45,7 +50,7 @@ export async function getBootstrapSlim(): Promise<FplBootstrapSlim> {
 
 export async function getEntry(entryId: number): Promise<FplEntry> {
   "use cache";
-  cacheLife({ stale: 300, revalidate: 300, expire: 3600 });
+  cacheLife(LIVE);
   const e = await fetchJson<FplEntry>(`${BASE}/entry/${entryId}/`, OPTS);
   return {
     id: e.id,
@@ -59,27 +64,27 @@ export async function getEntry(entryId: number): Promise<FplEntry> {
 
 export async function getHistory(entryId: number): Promise<FplHistory> {
   "use cache";
-  cacheLife({ stale: 300, revalidate: 300, expire: 3600 });
+  cacheLife(LIVE);
   return fetchJson<FplHistory>(`${BASE}/entry/${entryId}/history/`, OPTS);
 }
 
 export async function getTransfers(entryId: number): Promise<FplTransfer[]> {
   "use cache";
-  cacheLife({ stale: 300, revalidate: 300, expire: 3600 });
+  cacheLife(LIVE);
   return fetchJson<FplTransfer[]>(`${BASE}/entry/${entryId}/transfers/`, OPTS);
 }
 
 export async function getPicks(entryId: number, gw: number, finished: boolean): Promise<FplPicks> {
   "use cache";
   if (finished) cacheLife("max");
-  else cacheLife({ stale: 300, revalidate: 300, expire: 3600 });
+  else cacheLife(LIVE);
   return fetchJson<FplPicks>(`${BASE}/entry/${entryId}/event/${gw}/picks/`, OPTS);
 }
 
 /** A player's points in each fixture so far this season. */
 export async function getPlayerHistory(playerId: number): Promise<PlayerFixturePoints[]> {
   "use cache";
-  cacheLife({ stale: 300, revalidate: 300, expire: 3600 });
+  cacheLife(LIVE);
   const raw = await fetchJson<FplElementSummary>(`${BASE}/element-summary/${playerId}/`, OPTS);
   // Keep the points per fixture only; the full response also lists every remaining fixture and past seasons.
   return raw.history.map((h) => ({
@@ -95,7 +100,7 @@ export async function getPlayerHistory(playerId: number): Promise<PlayerFixtureP
 export async function getLivePoints(gw: number, finished: boolean): Promise<Record<number, FixturePoints[]>> {
   "use cache";
   if (finished) cacheLife("max");
-  else cacheLife({ stale: 60, revalidate: 60, expire: 3600 });
+  else cacheLife(LIVE);
   const raw = await fetchJson<FplLive>(`${BASE}/event/${gw}/live/`, OPTS);
   // Keep per-fixture totals only; the full response is ~0.5 MB.
   return Object.fromEntries(

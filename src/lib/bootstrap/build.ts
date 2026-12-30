@@ -3,7 +3,7 @@ import { KITS } from "@/config/kits";
 import { getRules } from "@/config/rules";
 import type { BootstrapFile } from "@/data/format";
 import type { Manifest } from "@/data/manifest";
-import { fplApiSource } from "./fpl-api-source";
+import { fplSource } from "./fpl-api-source";
 import type { DataSource, ProjectionSource, Projections } from "./sources";
 import { buildBootstrap } from "./transform";
 import { xpSource } from "./xp-source";
@@ -35,7 +35,7 @@ export async function buildLiveBootstrap(
 ): Promise<BuiltBootstrap> {
   const rules = getRules();
   const [game, projections] = await Promise.all([
-    (sources.game ?? fplApiSource).load(),
+    (sources.game ?? fplSource()).load(),
     (sources.projections ?? xpSource(rules.lastGw)).load().catch((err: unknown): Projections | null => {
       console.warn(`bootstrap: projections unavailable (${String(err)}), continuing without`);
       return null;

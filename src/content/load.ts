@@ -6,7 +6,7 @@ import { CONTENT_SOURCES, type ContentSource } from "./sources";
 const DAY_MS = 86_400_000;
 /** Older items are left out: the tab is for what's current. */
 const MAX_AGE_DAYS = 30;
-// Users may be waiting on a cold cache, so a slow source is skipped rather than waited for.
+// Users may be waiting on the feeds, so a slow source is skipped rather than waited for.
 const FEED_OPTS = {
   retries: 0,
   timeoutMs: 4_000,
@@ -19,6 +19,8 @@ export interface LoadContentOptions {
   /** Injected for tests. */
   fetchImpl?: typeof fetch;
   now?: number;
+  /** Pictures found on article pages, by URL: read before fetching a page, and added to. */
+  pageImages?: Map<string, string | null>;
 }
 
 /**
@@ -30,6 +32,7 @@ export async function loadContent({
   sources = CONTENT_SOURCES,
   fetchImpl,
   now = Date.now(),
+  pageImages = new Map(),
 }: LoadContentOptions = {}): Promise<ContentEntry[]> {
   const oldest = now - MAX_AGE_DAYS * DAY_MS;
   const results = await Promise.allSettled(
@@ -61,8 +64,12 @@ export async function loadContent({
     items
       .filter((i) => i.kind === "article" && !i.imageUrl)
       .map(async (item) => {
-        const html = await fetchText(item.url, { ...PAGE_OPTS, fetchImpl }).catch(() => null);
-        item.imageUrl = html ? ogImage(html) : null;
+        if (!pageImages.has(item.url)) {
+          const html = await fetchText(item.url, { ...PAGE_OPTS, fetchImpl }).catch(() => null);
+          if (html === null) return; // not remembered, so the next load tries again
+          pageImages.set(item.url, ogImage(html));
+        }
+        item.imageUrl = pageImages.get(item.url) ?? null;
       }),
   );
   return items;
